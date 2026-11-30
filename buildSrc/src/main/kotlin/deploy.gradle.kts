@@ -3,6 +3,7 @@ import groovy.util.NodeList
 import java.net.URI
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.gradle.api.attributes.Category
 
 plugins.apply("java-library")
 plugins.apply("maven-publish")
@@ -48,7 +49,10 @@ fun directDependencies(name: String) = configurations.named(name).flatMap {
 }.map { root ->
     root.dependencies.filterNot { it.isConstraint }.mapNotNull { dependency ->
         when (dependency) {
-            is ResolvedDependencyResult -> dependency.selected.moduleVersion
+            is ResolvedDependencyResult -> when (dependency.resolvedVariant.attributes.getAttribute(Category.CATEGORY_ATTRIBUTE)?.name) {
+                Category.REGULAR_PLATFORM, Category.ENFORCED_PLATFORM -> null
+                else -> dependency.selected.moduleVersion
+            }
             is UnresolvedDependencyResult -> throw dependency.failure
             else -> error("Unexpected dependency result: $dependency")
         }
