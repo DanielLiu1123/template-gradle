@@ -1,6 +1,8 @@
 import groovy.util.Node
 import groovy.util.NodeList
-import org.gradle.api.plugins.JavaPluginExtension
+import java.net.URI
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 
 plugins.apply("java-library")
 plugins.apply("maven-publish")
@@ -11,10 +13,50 @@ configure<JavaPluginExtension> {
     withJavadocJar()
 }
 
-// see https://docs.gradle.org/9.1.0/userguide/configuration_cache_requirements.html#config_cache:requirements:external_processes
-val githubUrl: Provider<String> = providers.exec {
-    commandLine("git", "-C", rootDir, "config", "--get", "remote.origin.url")
-}.standardOutput.asText
+tasks.withType<GenerateMavenPom>().configureEach {
+    notCompatibleWithConfigurationCache("Spring dependency management customizes the POM using the project")
+}
+
+val origin = providers.exec {
+    workingDir(rootDir)
+    commandLine("git", "config", "--get", "remote.origin.url")
+}.standardOutput.asText.map { output ->
+    val remote = output.trim()
+    // Normalize Git's scp-style SSH syntax (git@host:owner/repo) before parsing.
+    val uri = if ("://" in remote) URI(remote) else {
+        require(':' in remote) { "Expected an HTTPS or SSH Git origin for publishing" }
+        URI("ssh://" + remote.replaceFirst(':', '/'))
+    }
+    require(uri.host != null && !uri.path.isNullOrBlank() && uri.path != "/") {
+        "Expected a Git origin with a host and repository path for publishing"
+    }
+    uri
+}
+
+val projectUrl = origin.map {
+    val path = it.path.trimEnd('/').removeSuffix(".git")
+    URI("https", null, it.host, if (it.scheme == "https") it.port else -1, path, null, null).toASCIIString()
+}
+val developerConnectionUrl = origin.map {
+    val path = it.path.trimEnd('/').removeSuffix(".git") + ".git"
+    val ssh = URI("ssh", "git", it.host, if (it.scheme == "ssh") it.port else -1, path, null, null)
+    "scm:git:${ssh.toASCIIString()}"
+}
+
+fun directDependencies(name: String) = configurations.named(name).flatMap {
+    it.incoming.resolutionResult.rootComponent
+}.map { root ->
+    root.dependencies.filterNot { it.isConstraint }.mapNotNull { dependency ->
+        when (dependency) {
+            is ResolvedDependencyResult -> dependency.selected.moduleVersion
+            is UnresolvedDependencyResult -> throw dependency.failure
+            else -> error("Unexpected dependency result: $dependency")
+        }
+    }
+}
+
+val optionalDeps = directDependencies("optional")
+val providedDeps = directDependencies("provided")
 
 configure<PublishingExtension> {
     publications {
@@ -31,7 +73,7 @@ configure<PublishingExtension> {
                 }
             }
             pom {
-                url.set(githubUrl)
+                url.set(projectUrl)
                 name.set(project.name)
                 description.set(project.description ?: project.name)
                 licenses {
@@ -49,30 +91,22 @@ configure<PublishingExtension> {
                     }
                 }
                 scm {
-                    connection.set(githubUrl.map { "scm:git:git://${it.substring(8)}.git" })
-                    developerConnection.set(githubUrl.map { "scm:git:ssh@${it.substring(8)}.git" })
-                    url.set(githubUrl)
+                    connection.set(projectUrl.map { "scm:git:$it.git" })
+                    developerConnection.set(developerConnectionUrl)
+                    url.set(projectUrl)
                 }
                 withXml {
-                    val optionalDeps = getDependencies("optional")
-                    val providedDeps = getDependencies("provided")
-                    // Generate optional dependencies for optional configuration
-                    val dependencies = asNode().get("dependencies") as? NodeList
-                    val dependenciesNode = (dependencies?.get(0) as? Node) ?: asNode().appendNode("dependencies")
-                    for (dep in optionalDeps) {
-                        val dependency = dependenciesNode.appendNode("dependency")
-                        dependency.appendNode("groupId", dep["group"])
-                        dependency.appendNode("artifactId", dep["name"])
-                        dependency.appendNode("version", dep["version"])
-                        dependency.appendNode("optional", "true")
+                    val nodes = asNode().get("dependencies") as NodeList
+                    val dependencies = nodes.firstOrNull() as? Node ?: asNode().appendNode("dependencies")
+                    fun appendDependency(dep: ModuleVersionIdentifier, key: String, value: String) {
+                        val node = dependencies.appendNode("dependency")
+                        node.appendNode("groupId", dep.group)
+                        node.appendNode("artifactId", dep.name)
+                        node.appendNode("version", dep.version)
+                        node.appendNode(key, value)
                     }
-                    for (dep in providedDeps) {
-                        val dependency = dependenciesNode.appendNode("dependency")
-                        dependency.appendNode("groupId", dep["group"])
-                        dependency.appendNode("artifactId", dep["name"])
-                        dependency.appendNode("version", dep["version"])
-                        dependency.appendNode("scope", "provided")
-                    }
+                    optionalDeps.get().forEach { appendDependency(it, "optional", "true") }
+                    providedDeps.get().forEach { appendDependency(it, "scope", "provided") }
                 }
             }
         }
@@ -103,23 +137,4 @@ configure<SigningExtension> {
         useInMemoryPgpKeys(signingKey, signingPassphrase)
         sign(extensions.getByType<PublishingExtension>().publications["maven"])
     }
-}
-
-fun getDependencies(configurationName: String): List<Map<String, String?>> {
-    val result = mutableListOf<Map<String, String?>>()
-    val cfg = project.configurations.findByName(configurationName) ?: return result
-
-    val resolvedDeps = cfg.resolvedConfiguration.resolvedArtifacts
-        .stream()
-        .map { it.moduleVersion.id }
-        .toList()
-        .associate { (it.group + ":" + it.name) to it.version }
-
-    for (dep in cfg.allDependencies) {
-        val version = resolvedDeps[dep.group + ":" + dep.name]
-        if (dep.group != null && version != null) {
-            result.add(mapOf("group" to dep.group, "name" to dep.name, "version" to version))
-        }
-    }
-    return result
 }
