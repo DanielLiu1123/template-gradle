@@ -28,7 +28,7 @@
 ```shell
 export MAVENCENTRAL_USERNAME="your-username"
 export MAVENCENTRAL_PASSWORD="your-password"
-./gradlew clean publish -Pversion=1.0.0-SNAPSHOT
+./gradlew clean publish -Pversion=1.0.0-SNAPSHOT --no-configuration-cache
 ```
 
 ## Publish Release
@@ -37,7 +37,7 @@ export MAVENCENTRAL_PASSWORD="your-password"
 # Step 1: Stage artifacts and sign
 export GPG_SECRET_KEY="$(cat /path/to/secret.gpg)"
 export GPG_PASSPHRASE="your-gpg-passphrase"
-./gradlew clean publish -Pversion=1.0.0
+./gradlew clean publish -Pversion=1.0.0 --no-configuration-cache
 
 # Step 2: Upload
 export MAVENCENTRAL_USERNAME="your-username"

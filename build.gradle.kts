@@ -1,4 +1,6 @@
+import io.spring.gradle.dependencymanagement.dsl.DependencyManagementExtension
 import net.ltgt.gradle.errorprone.errorprone
+import org.springframework.boot.gradle.plugin.SpringBootPlugin
 
 plugins {
     id("org.springframework.boot") apply false
@@ -18,8 +20,17 @@ deploy {
 }
 
 subprojects {
-    plugins.apply("java")
     plugins.apply("java-library")
+    plugins.apply("io.spring.dependency-management")
+
+    configure<DependencyManagementExtension> {
+        imports {
+            mavenBom(SpringBootPlugin.BOM_COORDINATES)
+        }
+        generatedPomCustomization {
+            setEnabled(false)
+        }
+    }
 
     configure<JavaPluginExtension> {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -37,9 +48,9 @@ subprojects {
     }
 
     val optional = configurations.create("optional")
-    configurations.named("compileOnly") { extendsFrom(optional) }
     val provided = configurations.create("provided")
-    configurations.named("compileOnly") { extendsFrom(provided) }
+    configurations.named("compileOnly") { extendsFrom(optional, provided) }
+    configurations.named("testImplementation") { extendsFrom(optional, provided) }
 
     repositories {
         mavenLocal()
@@ -47,15 +58,13 @@ subprojects {
     }
 
     dependencies {
-        "compileOnly"("org.projectlombok:lombok:+")
-        "annotationProcessor"("org.projectlombok:lombok:+")
-        "testCompileOnly"("org.projectlombok:lombok:+")
-        "testAnnotationProcessor"("org.projectlombok:lombok:+")
+        add("compileOnly", "org.projectlombok:lombok")
+        add("annotationProcessor", "org.projectlombok:lombok")
+        add("testCompileOnly", "org.projectlombok:lombok")
+        add("testAnnotationProcessor", "org.projectlombok:lombok")
 
-        "testImplementation"(platform("org.junit:junit-bom:+"))
-        "testImplementation"("org.junit.jupiter:junit-jupiter")
-        "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
-        "testImplementation"("org.assertj:assertj-core:+")
+        add("testImplementation", "org.springframework.boot:spring-boot-starter-test")
+        add("testRuntimeOnly", "org.junit.platform:junit-platform-launcher")
     }
 
     tasks.withType<Test>().configureEach {
@@ -81,8 +90,8 @@ subprojects {
 
     plugins.apply("net.ltgt.errorprone")
     dependencies {
-        "errorprone"("com.google.errorprone:error_prone_core:$errorProneCoreVersion")
-        "errorprone"("com.uber.nullaway:nullaway:$nullAwayVersion")
+        add("errorprone", "com.google.errorprone:error_prone_core:$errorProneCoreVersion")
+        add("errorprone", "com.uber.nullaway:nullaway:$nullAwayVersion")
     }
     tasks.withType<JavaCompile>().configureEach {
         options.errorprone {
